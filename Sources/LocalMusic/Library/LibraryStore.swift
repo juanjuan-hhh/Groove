@@ -42,6 +42,8 @@ final class LibraryStore {
     /// 保留的那首歌的路径 → 这首歌所有文件的路径（只记有重复的）
     @ObservationIgnored private var duplicatePaths: [String: [String]] = [:]
     @ObservationIgnored private var rescanPending = false
+    /// 在 App 里删掉的歌（文件还在）：每天的自动扫描不加回来，手动「重新扫描」时才加回来
+    @ObservationIgnored private var removedPaths: Set<String> = []
 
     private struct SavedState: Codable {
         var folders: [String]
@@ -49,6 +51,7 @@ final class LibraryStore {
         var playlists: [Playlist]
         var sort: SongSort
         var ascending: Bool
+        var removed: [String]?
     }
 
     private var stateURL: URL { AppPaths.support.appendingPathComponent("state.json") }
@@ -110,7 +113,13 @@ final class LibraryStore {
 
     /// quiet：后台悄悄扫，列表顶上不显示「正在扫描」
     func rescan(quiet: Bool = false) {
-        if !quiet { showsScanProgress = true }
+        if !quiet {
+            showsScanProgress = true
+            if !removedPaths.isEmpty {
+                removedPaths = []
+                saveState()
+            }
+        }
         guard !isScanning else {
             rescanPending = true
             return
@@ -149,7 +158,7 @@ final class LibraryStore {
                 scanned = result.count
             }
 
-            setTracks(result)
+            setTracks(result.filter { !removedPaths.contains($0.path) })
             saveTracks()
             isScanning = false
             UserDefaults.standard.set(Date(), forKey: Self.lastScanKey)
@@ -317,6 +326,17 @@ final class LibraryStore {
         return counts.max { $0.value < $1.value }?.key ?? Track.unknownArtist
     }
 
+    /// 只从 App 的曲库里删掉（连同重复的文件、收藏、歌单里的这首），不动原文件
+    func removeFromLibrary(_ track: Track) {
+        let paths = Set(allPaths(of: track))
+        removedPaths.formUnion(paths)
+        favorites.subtract(paths)
+        for i in playlists.indices { playlists[i].paths.removeAll { paths.contains($0) } }
+        setTracks(allTracks.filter { !paths.contains($0.path) })
+        saveState()
+        saveTracks()
+    }
+
     // MARK: 收藏 / 歌单
 
     func isFavorite(_ track: Track) -> Bool { allPaths(of: track).contains(where: favorites.contains) }
@@ -380,11 +400,12 @@ final class LibraryStore {
         playlists = state.playlists
         sort = state.sort
         ascending = state.ascending
+        removedPaths = Set(state.removed ?? [])
     }
 
     private func saveState() {
         let state = SavedState(folders: folders, favorites: Array(favorites), playlists: playlists,
-                               sort: sort, ascending: ascending)
+                               sort: sort, ascending: ascending, removed: Array(removedPaths))
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)
         }

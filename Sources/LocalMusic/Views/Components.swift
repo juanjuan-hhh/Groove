@@ -165,6 +165,15 @@ struct TrackMenuItems: View {
         Button("自定义封面…") { player.chooseCustomCover(for: track) }
         Button("导入本地歌词…") { player.importLocalLyrics(for: track) }
         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([track.url]) }
+        Divider()
+        // 第二行文字在菜单里显示成灰色小字
+        Button {
+            if player.current?.id == track.id { player.next() }
+            library.removeFromLibrary(track)
+        } label: {
+            Text("删除歌曲")
+            Text("仅在 App 内删除，不涉及原文件。\n重新扫描后可重新添加。")
+        }
     }
 }
 
