@@ -72,6 +72,11 @@ final class PlayerController {
     private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    /// 睡眠唤醒过：下次按播放时重新载入这首（接着原来的位置）
+    @ObservationIgnored private var reloadOnResume = false
+    /// 按了播放以后检查进度有没有在走
+    @ObservationIgnored private var stallCheck: Task<Void, Never>?
     @ObservationIgnored private var sleepTimer: Timer?
     @ObservationIgnored private var extrasTask: Task<Void, Never>?
     @ObservationIgnored private var nowPlayingArtwork: NSImage?
@@ -180,6 +185,13 @@ final class PlayerController {
                 guard let self, let item, item === self.player.currentItem else { return }
                 self.trackDidEnd()
             }
+        }
+        // 电脑睡眠时系统会断开音频输出，唤醒后播放器还拿着旧的输出，不报错但按播放没声音、进度不走：
+        // 记下来，下次按播放时重新载入这首
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadOnResume = true }
         }
         setupRemoteCommands()
         ExclusiveOutput.shared.configChanged = { [weak self] in self?.outputSettingsChanged() ?? false }
@@ -337,9 +349,11 @@ final class PlayerController {
     func resume() {
         guard player.currentItem != nil else { return }
         // 这首已经出错（比如输出设备拔掉过）：重新载入再放
-        if player.currentItem?.status == .failed {
+        if player.currentItem?.status == .failed || reloadOnResume {
+            reloadOnResume = false
             recoverAttempts = 0
             reloadItem(autoplay: true)
+            checkStall()
             return
         }
         if let track = current {
@@ -353,9 +367,24 @@ final class PlayerController {
         player.play()
         isPlaying = true
         updateNowPlayingInfo()
+        checkStall()
+    }
+
+    /// 按了播放 2 秒后进度还没走（输出卡住了，但没报错）：重新载入一次接着放
+    private func checkStall() {
+        stallCheck?.cancel()
+        let start = currentTime
+        let item = player.currentItem
+        stallCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, self.isPlaying, item === self.player.currentItem,
+                  self.currentTime <= start + 0.1 else { return }
+            self.reloadItem(autoplay: true)
+        }
     }
 
     func pause() {
+        stallCheck?.cancel()
         player.pause()
         ExclusiveOutput.shared.paused()
         isPlaying = false
