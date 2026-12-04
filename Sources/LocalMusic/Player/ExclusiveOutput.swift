@@ -79,9 +79,13 @@ final class ExclusiveOutput {
         guard on != enabled else { return }
         enabled = on
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
-        let handled = configChanged?() ?? false
-        if !on { release() }
-        if !handled { reapply() }
+        // 关独占：先把声卡还给系统、恢复采样率和格式，再让播放器重新载入（不然重新载入后声卡又被改一次，输出又断）。
+        // DoP 的数据不能在还回系统的设备上多放一下，先停住
+        if !on {
+            if lastDoP { player?.pause() }
+            release()
+        }
+        if configChanged?() != true { reapply() }
     }
 
     func setDSDMode(_ mode: DSDOutputMode) {

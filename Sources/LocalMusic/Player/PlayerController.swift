@@ -553,10 +553,14 @@ final class PlayerController {
         }
     }
 
-    /// 输出设置变了：正在放 DSD 就按新设置重新载入（PCM / DoP 可能要换），接着原来的位置放
+    /// 输出设置变了（开关独占、换设备、设备插拔）：当前这首按新设置重新载入，接着原来的位置放。
+    /// 不管设备换没换都要重新载入：独占开关时声卡被占住又还回、采样率和格式也改过，
+    /// 播放器原来的输出可能已经断了（没声音但进度在走）；DSD 还可能要在 PCM / DoP 之间换
     private func outputSettingsChanged() -> Bool {
-        guard let track = current, track.isDSD, player.currentItem != nil else { return false }
+        guard current != nil, player.currentItem != nil else { return false }
         reloadItem(autoplay: isPlaying)
+        // 暂停中重新载入也会占住声卡：照常过一会儿还给系统
+        if !isPlaying { ExclusiveOutput.shared.paused() }
         return true
     }
 
