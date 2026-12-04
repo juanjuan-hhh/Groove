@@ -364,9 +364,52 @@ enum OnlineMedia {
         let req: Req
     }
 
-    /// QQ 音乐歌曲搜索。旧接口 c.y.qq.com/soso/fcgi-bin/client_search_cp 在 2026-10 停用了（一直返回 500），
-    /// 改用 QQ 音乐网页版自己用的 musicu.fcg。偶尔连不上时隔一会儿再试一次。
+    /// 旧搜索接口（c.y.qq.com/soso/fcgi-bin/client_search_cp）返回的格式
+    private struct QQClientSearchResponse: Decodable {
+        struct Named: Decodable { let name: String? }
+        struct Song: Decodable {
+            let songmid: String?
+            let songname: String?
+            let singer: [Named]?
+            let albumname: String?
+            let albummid: String?
+            let interval: Int?
+        }
+        struct SongList: Decodable { let list: [Song] }
+        struct DataField: Decodable { let song: SongList? }
+        let code: Int
+        let data: DataField?
+    }
+
+    /// QQ 音乐歌曲搜索。先用旧接口 client_search_cp（2026-10 曾停用、一直返回 500，2026-12 又能用了）；
+    /// 它拿不到歌时再用网页版的 musicu.fcg（2026-12 起不登录只返回空列表，留着兜底）。
     static func qqSearch(_ keyword: String, count: Int) async -> [QQSearch.Item]? {
+        let first = await qqClientSearch(keyword, count: count)
+        if let first, !first.isEmpty { return first }
+        // 旧接口连得上、只是没搜到时，新接口失败也算「没搜到」，不报连接失败
+        return await qqMusicuSearch(keyword, count: count) ?? first
+    }
+
+    private static func qqClientSearch(_ keyword: String, count: Int) async -> [QQSearch.Item]? {
+        var comps = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp")!
+        comps.queryItems = [
+            URLQueryItem(name: "w", value: keyword),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "n", value: String(count)),
+            URLQueryItem(name: "p", value: "1"),
+        ]
+        guard let url = comps.url, let data = try? await getData(url, referer: qqReferer),
+              let response = try? JSONDecoder().decode(QQClientSearchResponse.self, from: data),
+              response.code == 0, let songs = response.data?.song?.list else { return nil }
+        return songs.map {
+            QQSearch.Item(songmid: $0.songmid, songname: $0.songname,
+                          singer: $0.singer?.map { QQSearch.Singer(name: $0.name) },
+                          albumname: $0.albumname, albummid: $0.albummid, interval: $0.interval)
+        }
+    }
+
+    /// 网页版接口 musicu.fcg。偶尔连不上时隔一会儿再试一次。
+    private static func qqMusicuSearch(_ keyword: String, count: Int) async -> [QQSearch.Item]? {
         let body: [String: Any] = [
             "comm": ["ct": "19", "cv": "1859", "uin": "0"],
             "req": [
