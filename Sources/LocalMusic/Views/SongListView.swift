@@ -43,11 +43,54 @@ struct SongListView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.miniBarHeight) private var miniBarHeight
 
+    /// 字母表弹窗：打开时是当前点的那个字母，关着是 nil
+    @State private var pickerLetter: String?
+    /// 在字母表里选了哪个字母，列表跳过去
+    @State private var jumpTarget: String?
+    /// 弹窗打开时拿到键盘焦点，才收得到 Esc
+    @FocusState private var pickerFocused: Bool
+
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= SongColumns.minWidth
             content(wide: wide).environment(\.songListWide, wide)
+                .overlay {
+                    if let current = pickerLetter, let sections {
+                        letterPickerOverlay(current: current, available: Set(sections.map(\.id)),
+                                            listFrame: geo.frame(in: .global))
+                    }
+                }
         }
+        .animation(.easeOut(duration: 0.15), value: pickerLetter)
+    }
+
+    /// 字母表浮在窗口正中间：歌曲列表在顶栏下面、一直到窗口底，所以往上挪半个顶栏的高度；
+    /// 遮罩也往上盖住顶栏。点遮罩或按 Esc 关闭
+    private func letterPickerOverlay(current: String, available: Set<String>, listFrame: CGRect) -> some View {
+        let top = max(listFrame.minY, 0)
+        return ZStack {
+            Color.black.opacity(0.35)
+                .padding(.top, -top)
+                .contentShape(Rectangle())
+                .onTapGesture { pickerLetter = nil }
+            LetterPicker(current: current, available: available) { picked in
+                pickerLetter = nil
+                jumpTarget = picked
+            }
+            .fixedSize()
+            .background(RoundedRectangle(cornerRadius: Theme.cardRadius).fill(Theme.card)
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 6))
+            .offset(y: -top / 2)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($pickerFocused)
+        .onAppear { pickerFocused = true }
+        .onKeyPress(.escape) {
+            pickerLetter = nil
+            return .handled
+        }
+        .transition(.opacity)
     }
 
     private func content(wide: Bool) -> some View {
@@ -157,11 +200,12 @@ struct SongListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let sections {
-                        let available = Set(sections.map(\.id))
                         ForEach(sections) { section in
-                            SectionLetterChip(letter: section.id, available: available) { letter in
-                                proxy.scrollTo("section-\(letter)", anchor: .top)
+                            Button { pickerLetter = section.id } label: {
+                                ChipText(text: section.id, color: Theme.chip, foreground: Theme.text, font: .ui(12, .heavy), hPad: 9, vPad: 2)
                             }
+                                .buttonStyle(.plain)
+                                .help("跳到其他字母")
                                 .padding(.horizontal, 24)
                                 .padding(.top, 14)
                                 .padding(.bottom, 4)
@@ -180,6 +224,11 @@ struct SongListView: View {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
                     Color.black
                 }
+            }
+            .onChange(of: jumpTarget) { _, letter in
+                guard let letter else { return }
+                proxy.scrollTo("section-\(letter)", anchor: .top)
+                jumpTarget = nil
             }
             .overlay(alignment: .trailing) {
                 if let sections, sections.count > 1 {
@@ -311,30 +360,7 @@ struct TrackRow: View {
     }
 }
 
-/// 列表里每一段上方的字母：点一下弹出 A–Z 和 # 的字母表，点字母跳到那一段；没有歌的字母是灰的，点不了
-private struct SectionLetterChip: View {
-    let letter: String
-    let available: Set<String>
-    let onSelect: (String) -> Void
-
-    @State private var showPicker = false
-
-    var body: some View {
-        Button { showPicker = true } label: {
-            ChipText(text: letter, color: Theme.chip, foreground: Theme.text, font: .ui(12, .heavy), hPad: 9, vPad: 2)
-        }
-        .buttonStyle(.plain)
-        .help("跳到其他字母")
-        .popover(isPresented: $showPicker, arrowEdge: .bottom) {
-            LetterPicker(current: letter, available: available) { picked in
-                showPicker = false
-                onSelect(picked)
-            }
-        }
-    }
-}
-
-/// 字母表弹窗：7 个一行
+/// 字母表：A–Z 和 #，7 个一行；没有歌的字母是灰的，点不了
 private struct LetterPicker: View {
     let current: String
     let available: Set<String>
@@ -359,7 +385,7 @@ private struct LetterPicker: View {
                 .disabled(!enabled)
             }
         }
-        .padding(12)
+        .padding(16)
     }
 }
 
