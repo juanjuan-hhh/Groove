@@ -277,10 +277,15 @@ private struct OutputMenuItems: View {
             Text("跟随系统").tag("")
             ForEach(output.devices) { Text($0.name).tag($0.uid) }
         }
+        // 独占要先选好具体设备：「跟随系统」时开关变灰，下面给一行灰色说明
         Toggle("独占输出", isOn: Binding(get: { output.enabled }, set: { on in
             output.setEnabled(on)
             if on { ExclusiveVolumeWarning.showIfNeeded() }
         }))
+        .disabled(output.selectedUID.isEmpty)
+        if output.selectedUID.isEmpty {
+            Text("先选择输出设备").disabled(true)
+        }
         // 不独占时 DSD 一律转成 PCM（DoP 经过系统混音会变成噪音）
         Picker("DSD 输出方式", selection: Binding(get: { output.dsdMode }, set: { output.setDSDMode($0) })) {
             ForEach(DSDOutputMode.allCases) { Text($0.label).tag($0) }

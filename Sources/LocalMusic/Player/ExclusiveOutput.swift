@@ -59,6 +59,11 @@ final class ExclusiveOutput {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     private init() {
+        // 独占要选好具体设备才能开：以前存下的「独占开 + 跟随系统」当作关闭
+        if enabled && selectedUID.isEmpty {
+            enabled = false
+            UserDefaults.standard.set(false, forKey: Self.enabledKey)
+        }
         devices = Self.outputDevices()
         listenForDeviceChanges()
     }
@@ -69,6 +74,11 @@ final class ExclusiveOutput {
         guard uid != selectedUID else { return }
         selectedUID = uid
         UserDefaults.standard.set(uid, forKey: Self.deviceKey)
+        // 切回「跟随系统」：独占跟着关掉（独占只能用在选好的设备上）；下面照常还回声卡、重新载入
+        if uid.isEmpty && enabled {
+            enabled = false
+            UserDefaults.standard.set(false, forKey: Self.enabledKey)
+        }
         // DoP 的数据不能在还回系统的设备上多放一下（会是一阵噪音），先停住，重新载入时再接着放
         if lastDoP { player?.pause() }
         release()
@@ -76,7 +86,8 @@ final class ExclusiveOutput {
     }
 
     func setEnabled(_ on: Bool) {
-        guard on != enabled else { return }
+        // 「跟随系统」时不能开独占（菜单里开关是灰的）
+        guard on != enabled, !(on && selectedUID.isEmpty) else { return }
         enabled = on
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
         // 关独占：先把声卡还给系统、恢复采样率和格式，再让播放器重新载入（不然重新载入后声卡又被改一次，输出又断）。
