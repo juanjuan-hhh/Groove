@@ -157,8 +157,11 @@ struct SongListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let sections {
+                        let available = Set(sections.map(\.id))
                         ForEach(sections) { section in
-                            ChipText(text: section.id, color: Theme.chip, foreground: Theme.text, font: .ui(12, .heavy), hPad: 9, vPad: 2)
+                            SectionLetterChip(letter: section.id, available: available) { letter in
+                                proxy.scrollTo("section-\(letter)", anchor: .top)
+                            }
                                 .padding(.horizontal, 24)
                                 .padding(.top, 14)
                                 .padding(.bottom, 4)
@@ -305,6 +308,58 @@ struct TrackRow: View {
             }
             menu
         }
+    }
+}
+
+/// 列表里每一段上方的字母：点一下弹出 A–Z 和 # 的字母表，点字母跳到那一段；没有歌的字母是灰的，点不了
+private struct SectionLetterChip: View {
+    let letter: String
+    let available: Set<String>
+    let onSelect: (String) -> Void
+
+    @State private var showPicker = false
+
+    var body: some View {
+        Button { showPicker = true } label: {
+            ChipText(text: letter, color: Theme.chip, foreground: Theme.text, font: .ui(12, .heavy), hPad: 9, vPad: 2)
+        }
+        .buttonStyle(.plain)
+        .help("跳到其他字母")
+        .popover(isPresented: $showPicker, arrowEdge: .bottom) {
+            LetterPicker(current: letter, available: available) { picked in
+                showPicker = false
+                onSelect(picked)
+            }
+        }
+    }
+}
+
+/// 字母表弹窗：7 个一行
+private struct LetterPicker: View {
+    let current: String
+    let available: Set<String>
+    let onSelect: (String) -> Void
+
+    private static let letters = (UnicodeScalar("A").value...UnicodeScalar("Z").value)
+        .compactMap { UnicodeScalar($0).map { String(Character($0)) } } + ["#"]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 7), spacing: 6) {
+            ForEach(Self.letters, id: \.self) { letter in
+                let enabled = available.contains(letter)
+                Button { onSelect(letter) } label: {
+                    Text(letter)
+                        .font(.ui(13, .heavy))
+                        .foregroundStyle(letter == current ? Theme.ink : (enabled ? Theme.text : Theme.faint))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(letter == current ? Theme.accent : (enabled ? Theme.chip : Color.clear)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+            }
+        }
+        .padding(12)
     }
 }
 
