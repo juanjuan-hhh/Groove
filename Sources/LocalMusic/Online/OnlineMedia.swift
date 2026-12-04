@@ -739,6 +739,7 @@ enum OnlineMedia {
         let candidates = (response.candidates ?? []).filter {
             let t = normalize($0.song ?? "")
             return $0.id != nil && $0.accesskey != nil
+                && !isKugouFragment(ms: $0.duration, songSeconds: track.duration)
                 && !t.isEmpty && (t == wantTitle || t.contains(wantTitle) || wantTitle.contains(t))
         }
         func closeDuration(_ c: KugouLyricsSearch.Candidate) -> Bool {
@@ -749,6 +750,12 @@ enum OnlineMedia {
         guard let best = candidates.first(where: closeDuration) ?? candidates.first,
               let id = best.id, let key = best.accesskey else { return nil }
         return await kugouDownloadLyrics(id: id, accessKey: key)
+    }
+
+    /// 酷狗歌词候选里有一些只有 30 多秒的片段歌词：歌本身超过 60 秒、候选却不到 45 秒的不要
+    static func isKugouFragment(ms: Int?, songSeconds: Double) -> Bool {
+        guard let ms, songSeconds > 60 else { return false }
+        return Double(ms) / 1000 < 45
     }
 
     /// 按酷狗歌词的 id 和 accesskey 下载 LRC

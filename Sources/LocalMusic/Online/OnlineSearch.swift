@@ -72,7 +72,8 @@ enum OnlineSearch {
         })
     }
 
-    static func kugou(_ query: String) async -> SourceResult {
+    /// songSeconds：正在找歌词的这首歌的时长，用来过滤酷狗的片段歌词
+    static func kugou(_ query: String, songSeconds: Double = 0) async -> SourceResult {
         let items: [OnlineMedia.KugouSong]
         do {
             items = try await OnlineMedia.kugouSongSearch(query, count: 12)
@@ -80,7 +81,7 @@ enum OnlineSearch {
             return .failed("连接失败")
         }
         // 歌曲搜索没结果时，退回到酷狗歌词搜索（只有歌词，没有封面）
-        if items.isEmpty { return await kugouLyricsSearch(query) }
+        if items.isEmpty { return await kugouLyricsSearch(query, songSeconds: songSeconds) }
         return .ok(items.map { item in
             OnlineCandidate(source: .kugou, title: item.title, artist: item.artist, album: item.album,
                             duration: item.duration, coverURL: item.cover,
@@ -88,7 +89,7 @@ enum OnlineSearch {
         })
     }
 
-    private static func kugouLyricsSearch(_ query: String) async -> SourceResult {
+    private static func kugouLyricsSearch(_ query: String, songSeconds: Double) async -> SourceResult {
         var comps = URLComponents(string: "https://lyrics.kugou.com/search")!
         comps.queryItems = [
             URLQueryItem(name: "ver", value: "1"),
@@ -101,7 +102,8 @@ enum OnlineSearch {
             return .failed("连接失败")
         }
         return .ok((response.candidates ?? []).compactMap { c in
-            guard let id = c.id, let key = c.accesskey, let title = c.song else { return nil }
+            guard let id = c.id, let key = c.accesskey, let title = c.song,
+                  !OnlineMedia.isKugouFragment(ms: c.duration, songSeconds: songSeconds) else { return nil }
             return OnlineCandidate(source: .kugou, title: title, artist: c.singer ?? "",
                                    duration: c.duration.map { Double($0) / 1000 }, lyrics: .kugouID(id, key))
         })
@@ -171,7 +173,10 @@ enum OnlineSearch {
             ]
             guard let url = comps.url, let data = try? await OnlineMedia.getData(url),
                   let response = try? JSONDecoder().decode(KugouLyricsSearch.self, from: data),
-                  let best = response.candidates?.first, let id = best.id, let key = best.accesskey else { return nil }
+                  let best = response.candidates?.first(where: {
+                      !OnlineMedia.isKugouFragment(ms: $0.duration, songSeconds: candidate.duration ?? 0)
+                  }),
+                  let id = best.id, let key = best.accesskey else { return nil }
             return await OnlineMedia.kugouDownloadLyrics(id: id, accessKey: key)
         case nil: return nil
         }

@@ -313,7 +313,7 @@ struct OnlineSearchView: View {
                 let result: SourceResult
                 switch source {
                 case .lrclib: result = await OnlineSearch.lrclib(q)
-                case .kugou: result = await OnlineSearch.kugou(q)
+                case .kugou: result = await OnlineSearch.kugou(q, songSeconds: track.duration)
                 case .qq: result = await OnlineSearch.qq(q)
                 case .netease: result = await OnlineSearch.netease(q)
                 case .itunes: result = await OnlineSearch.itunes(q)
