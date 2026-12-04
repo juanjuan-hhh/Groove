@@ -614,53 +614,84 @@ enum OnlineMedia {
 
     // MARK: 酷狗
 
-    private struct KugouSongSearch: Decodable {
+    /// 酷狗歌曲搜索的一条结果
+    struct KugouSong: Sendable {
+        let title: String
+        let artist: String
+        let album: String?
+        let duration: Double?   // 秒
+        let hash: String?
+        let cover: URL?         // 已换成 https、480 尺寸
+    }
+
+    /// 手机版搜索接口（mobilecdn.kugou.com/api/v3/search/song）返回的格式
+    private struct KugouMobileSearch: Decodable {
+        struct Trans: Decodable { let union_cover: String? }
         struct Item: Decodable {
-            let SongName: String?
-            let SingerName: String?
-            let Image: String?
+            let songname: String?
+            let singername: String?
+            let album_name: String?
+            let duration: Double?   // 秒
+            let hash: String?
+            let trans_param: Trans?
         }
-        struct Payload: Decodable { let lists: [Item] }
-        let data: Payload
+        struct Payload: Decodable { let info: [Item]? }
+        let status: Int?
+        let data: Payload?
+    }
+
+    /// 酷狗歌曲搜索。网页版 songsearch.kugou.com/song_search_v2 从 2026-12 起一直返回空列表，
+    /// 改用手机版接口 mobilecdn.kugou.com（只有 http，Info.plist 里只给这个域名开了 http 例外）。
+    /// 连不上抛错；连上了但没搜到返回空数组
+    static func kugouSongSearch(_ keyword: String, count: Int) async throws -> [KugouSong] {
+        var comps = URLComponents(string: "http://mobilecdn.kugou.com/api/v3/search/song")!
+        comps.queryItems = [
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "keyword", value: keyword),
+            URLQueryItem(name: "page", value: "1"),
+            URLQueryItem(name: "pagesize", value: String(count)),
+        ]
+        guard let url = comps.url else { throw URLError(.badURL) }
+        let response = try JSONDecoder().decode(KugouMobileSearch.self, from: try await getData(url))
+        return (response.data?.info ?? []).compactMap { item in
+            let title = stripEm(item.songname)
+            guard !title.isEmpty else { return nil }
+            // 图片地址形如 http://imge.kugou.com/stdmusic/{size}/...，改成 https 和 480 尺寸
+            let cover = item.trans_param?.union_cover.flatMap { image in
+                image.isEmpty ? nil : URL(string: image
+                    .replacingOccurrences(of: "{size}", with: "480")
+                    .replacingOccurrences(of: "http://", with: "https://"))
+            }
+            let album = stripEm(item.album_name)
+            return KugouSong(title: title, artist: stripEm(item.singername), album: album.isEmpty ? nil : album,
+                             duration: item.duration, hash: item.hash, cover: cover)
+        }
+    }
+
+    /// 酷狗的歌名里有时带 <em> 高亮标签
+    private static func stripEm(_ s: String?) -> String {
+        (s ?? "").replacingOccurrences(of: #"</?em>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     private static func searchKugouCover(_ track: Track) async -> String? {
         let artist = track.hasKnownArtist ? track.artist : ""
-        var comps = URLComponents(string: "https://songsearch.kugou.com/song_search_v2")!
-        comps.queryItems = [
-            URLQueryItem(name: "keyword", value: "\(artist) \(track.title)".trimmingCharacters(in: .whitespaces)),
-            URLQueryItem(name: "page", value: "1"),
-            URLQueryItem(name: "pagesize", value: "15"),
-            URLQueryItem(name: "platform", value: "WebFilter"),
-        ]
-        guard let url = comps.url else { return nil }
-
-        // 这个接口连续请求时会限流，返回空列表，等 2 秒重试一次
-        var items: [KugouSongSearch.Item] = []
-        for attempt in 0..<2 {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
-            guard let data = try? await getData(url),
-                  let response = try? JSONDecoder().decode(KugouSongSearch.self, from: data) else { return nil }
-            items = response.data.lists
-            if !items.isEmpty { break }
-        }
+        let keyword = "\(artist) \(track.title)".trimmingCharacters(in: .whitespaces)
+        guard let items = try? await kugouSongSearch(keyword, count: 15) else { return nil }
 
         let wantTitle = normalize(track.title)
         let wantArtist = normalize(artist)
         guard !wantTitle.isEmpty else { return nil }
 
         let match = items.first { item in
-            guard let image = item.Image, !image.isEmpty else { return false }
-            let title = normalize(item.SongName ?? "")
+            guard item.cover != nil else { return false }
+            let title = normalize(item.title)
             guard !title.isEmpty, title == wantTitle || title.contains(wantTitle) || wantTitle.contains(title) else { return false }
             if wantArtist.isEmpty { return true }
-            let itemArtist = normalize(item.SingerName ?? "")
+            let itemArtist = normalize(item.artist)
             return !itemArtist.isEmpty && (itemArtist.contains(wantArtist) || wantArtist.contains(itemArtist))
         }
-        // 图片地址形如 http://imge.kugou.com/stdmusic/{size}/...，改成 https 和 480 尺寸
-        return match?.Image?
-            .replacingOccurrences(of: "{size}", with: "480")
-            .replacingOccurrences(of: "http://", with: "https://")
+        return match?.cover?.absoluteString
     }
 
     private struct KugouLyricsSearch: Decodable {

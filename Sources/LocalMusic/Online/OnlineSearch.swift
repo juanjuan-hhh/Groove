@@ -73,55 +73,18 @@ enum OnlineSearch {
     }
 
     static func kugou(_ query: String) async -> SourceResult {
-        var comps = URLComponents(string: "https://songsearch.kugou.com/song_search_v2")!
-        comps.queryItems = [
-            URLQueryItem(name: "keyword", value: query),
-            URLQueryItem(name: "page", value: "1"),
-            URLQueryItem(name: "pagesize", value: "12"),
-            URLQueryItem(name: "platform", value: "WebFilter"),
-        ]
-        struct Response: Decodable {
-            struct Item: Decodable {
-                let SongName: String?
-                let SingerName: String?
-                let AlbumName: String?
-                let Duration: Double?
-                let FileHash: String?
-                let Image: String?
-            }
-            struct Payload: Decodable { let lists: [Item] }
-            let data: Payload
+        let items: [OnlineMedia.KugouSong]
+        do {
+            items = try await OnlineMedia.kugouSongSearch(query, count: 12)
+        } catch {
+            return .failed("连接失败")
         }
-        guard let url = comps.url else { return .failed("请求无效") }
-        // 酷狗歌曲搜索连续请求会限流（返回空列表），只等 2 秒重试一次
-        var items: [Response.Item] = []
-        for attempt in 0..<2 {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
-            do {
-                let data = try await OnlineMedia.getData(url)
-                items = try JSONDecoder().decode(Response.self, from: data).data.lists
-            } catch {
-                return .failed("连接失败")
-            }
-            if !items.isEmpty { break }
-        }
-        // 歌曲搜索被限流时，退回到酷狗歌词搜索（只有歌词，没有封面）
+        // 歌曲搜索没结果时，退回到酷狗歌词搜索（只有歌词，没有封面）
         if items.isEmpty { return await kugouLyricsSearch(query) }
-        return .ok(items.compactMap { item in
-            guard let title = clean(item.SongName), !title.isEmpty else { return nil }
-            return OnlineCandidate(
-                source: .kugou,
-                title: title,
-                artist: clean(item.SingerName) ?? "",
-                album: clean(item.AlbumName).flatMap { $0.isEmpty ? nil : $0 },
-                duration: item.Duration,
-                coverURL: item.Image.flatMap { image in
-                    image.isEmpty ? nil : URL(string: image
-                        .replacingOccurrences(of: "{size}", with: "480")
-                        .replacingOccurrences(of: "http://", with: "https://"))
-                },
-                lyrics: item.FileHash.map { .kugouHash($0) }
-            )
+        return .ok(items.map { item in
+            OnlineCandidate(source: .kugou, title: item.title, artist: item.artist, album: item.album,
+                            duration: item.duration, coverURL: item.cover,
+                            lyrics: item.hash.map { .kugouHash($0) })
         })
     }
 
@@ -217,12 +180,6 @@ enum OnlineSearch {
     static func image(at url: URL) async -> Data? {
         guard let data = try? await OnlineMedia.getData(url), !data.isEmpty else { return nil }
         return data
-    }
-
-    /// 酷狗的歌名里有时带 <em> 高亮标签
-    private static func clean(_ s: String?) -> String? {
-        s?.replacingOccurrences(of: #"</?em>"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
     }
 
     private static func nonBlank(_ s: String?) -> String? {
