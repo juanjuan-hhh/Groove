@@ -192,8 +192,9 @@ private struct AboutCard: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("不自动检查更新", isOn: Binding(get: { update.autoCheckDisabled },
-                                                   set: { update.autoCheckDisabled = $0 }))
+                // 底层还是「不自动检查」那个设置，这里显示反过来：勾上 = 自动检查（没改过设置的人默认勾上）
+                Toggle("自动检查更新", isOn: Binding(get: { !update.autoCheckDisabled },
+                                                 set: { update.autoCheckDisabled = !$0 }))
                     .toggleStyle(.checkbox)
                     .font(.ui(12, .semibold))
                     .foregroundStyle(Theme.text2)
